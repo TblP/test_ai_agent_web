@@ -4,3 +4,5 @@ browser_profile/
 *.db
 __pycache__/
 .venv/
+.idea
+.env

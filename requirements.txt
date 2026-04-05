@@ -4,17 +4,18 @@ openai
 
 # ── Agent orchestration ───────────────────────────────────────────────────────
 langgraph
-langgraph-checkpoint  # in-memory checkpointer (нужен для interrupt/resume)
+langgraph-checkpoint
 
 # ── Browser automation ────────────────────────────────────────────────────────
-playwright            # pip install + playwright install chromium
+playwright
 
 # ── UI ────────────────────────────────────────────────────────────────────────
 streamlit
 
 # ── Image processing ─────────────────────────────────────────────────────────
-pillow            # resize/compress скриншотов перед отправкой в LLM
+pillow
 
 # ── Utils ─────────────────────────────────────────────────────────────────────
-pydantic          # валидация AgentState и tool-аргументов
-python-dotenv     # .env для OLLAMA_BASE_URL и прочего
+pydantic
+python-dotenv
+RapidFuzz
