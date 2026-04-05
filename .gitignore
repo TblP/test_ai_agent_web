@@ -1,0 +1,6 @@
+browser_profile/
+*.log
+*.sqlite
+*.db
+__pycache__/
+.venv/

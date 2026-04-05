@@ -8,6 +8,8 @@ agent/nodes.py
 - Полная история шагов (steps[]) используется ТОЛЬКО для детектора цикла и отчёта
 """
 from __future__ import annotations
+
+import asyncio
 import json
 import os
 import logging
@@ -35,8 +37,7 @@ def get_llm() -> AsyncOpenAI:
     if _llm is None:
         _llm = AsyncOpenAI(
             base_url=os.getenv("OLLAMA_BASE_URL", "https://openai.bothub.chat/v1"),
-            api_key=os.getenv("OPENROUTER_API_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjhkZjVlZjYwLWNkZTEtNDk5ZC1hMThjLWQ1ODUwYWNkMWYyMCIsImlzRGV2ZWxvcGVyIjp0cnVlLCJpYXQiOjE3NzUzOTYxMTgsImV4cCI6MjA5MDk3MjExOCwianRpIjoiclZwbTVHM1VrWk9Bc3h6aiJ9.nsBlpICclj83-dtNh9qmzdoR54UiLNsZDwblclYIBO0"),
-        )
+            api_key=os.getenv("OPENROUTER_API_KEY"))
     return _llm
 
 MODEL = os.getenv("OLLAMA_MODEL", "qwen3.6-plus:free")
@@ -62,6 +63,8 @@ async def observe(state: AgentState) -> dict:
     else:
         logger.info("(a11y tree пустой)")
     logger.info("=== END A11Y TREE ===\n")
+
+    # Сбрасываем флаг force_observe после выполнения observe
     return {
         "current_url":    context.url,
         "current_title":  context.title,
@@ -76,12 +79,14 @@ async def observe(state: AgentState) -> dict:
         "steps":          state.get("steps", []),
         "status":         state.get("status", "running"),
         "step_count":     state.get("step_count", 0),
+        "force_observe":  False,  # Сброс флага после получения нового снимка
     }
 
 
 # ── Детектор цикла ────────────────────────────────────────────────────────────
 
 def _detect_loop(steps: list, window: int = 8) -> tuple[bool, str]:
+    """Детектор циклов с учётом группированных элементов (письма в почте)."""
     if len(steps) < 3:
         return False, ""
 
@@ -92,10 +97,26 @@ def _detect_loop(steps: list, window: int = 8) -> tuple[bool, str]:
         last_desc = recent[-1].get("args", {}).get("element_description", "")
         same_clicks = [
             s for s in recent
-            if s["action"] == "click" and s.get("args", {}).get("element_description", "") == last_desc
+            if s["action"] == "click"
+               and s.get("args", {}).get("element_description", "") == last_desc  # только одинаковые!
         ]
-        if len(same_clicks) >= 3:  # увеличили порог с 2 до 3 — даём шанс открыться SPA-панели
-            return True, f"Клик по '{last_desc[:50]}...' не даёт видимого результата ×{len(same_clicks)}"
+
+        # Проверяем, есть ли в результатах признак раскрытой группы
+        group_expanded_in_recent = any(
+            "группа" in s.get("result", "").lower() or "раскрыт" in s.get("result", "").lower()
+            for s in recent[-3:]
+        )
+
+        # 🔥 ВАЖНО: Если группа была раскрыта — НЕ считаем это зацикливанием,
+        # если агент ещё не успел выбрать элемент внутри группы.
+        # Даём до 7 попыток (вместо 3-5) чтобы агент увидел новые элементы и выбрал конкретный.
+        threshold = 7 if group_expanded_in_recent else 3
+
+        if len(same_clicks) >= threshold:
+            if group_expanded_in_recent:
+                return True, f"Клик по '{last_desc[:50]}...' раскрыл группу, но агент не выбирает элемент внутри ×{len(same_clicks)}"
+            else:
+                return True, f"Клик по '{last_desc[:50]}...' не даёт видимого результата ×{len(same_clicks)}"
 
     # Стандартная логика (для других действий)
     actions = [s["action"] for s in recent]
@@ -103,9 +124,14 @@ def _detect_loop(steps: list, window: int = 8) -> tuple[bool, str]:
     urls = [s.get("url", "") for s in recent]
 
     last_action, last_url = actions[-1], urls[-1]
-    streak = sum(1 for a, u in zip(reversed(actions), reversed(urls)) if a == last_action and u == last_url)
-
-    threshold = 5 if last_action == "scroll" else 3
+    last_desc = recent[-1].get("args", {}).get("element_description", "") if recent else ""
+    streak = sum(
+        1 for s in reversed(recent)
+        if s["action"] == last_action
+        and s.get("url", "") == last_url
+        and s.get("args", {}).get("element_description", "") == last_desc
+    )
+    threshold = 5 if last_action in ("scroll", "click") else 3
     if streak >= threshold:
         return True, f"'{last_action}' × {streak} раз на одном URL"
 
@@ -129,7 +155,14 @@ async def think(state: AgentState) -> dict:
             step=step,
             url=url
         )
-
+        all_done = (
+                "ПЛАН:" in memory
+                and "— НЕ НАЧАТ" not in memory
+                and "— В ПРОЦЕССЕ" not in memory
+                and "ВЫПОЛНЕНО" in memory
+        )
+        if all_done:
+            memory = memory + "\n\n✅ Все пункты плана выполнены. Твой следующий и единственный шаг — вызвать task_complete."
         # ── Детектор цикла ─────────────────────────────────────────────────────
         loop_detected, loop_reason = _detect_loop(steps, window=8)
         if loop_detected:
@@ -145,7 +178,7 @@ async def think(state: AgentState) -> dict:
             task=state["task"],
             step_history=steps[-3:],
         )
-
+        await asyncio.sleep(1.5)
         response = await get_llm().chat.completions.create(
             model=MODEL,
             messages=[
@@ -220,6 +253,7 @@ async def _think_anti_loop(
     enriched = (memory + loop_note)[-3200:]
 
     ctx_stub = _make_page_context_stub(state)
+
     messages = build_observation_messages(
         context=ctx_stub,
         task=state["task"],
@@ -231,6 +265,7 @@ async def _think_anti_loop(
     )
 
     try:
+        await asyncio.sleep(1.5)
         response = await get_llm().chat.completions.create(
             model=MODEL,
             messages=[
@@ -291,10 +326,7 @@ def _update_memory(memory: str, tool_name: str, tool_args: dict, step: int, url:
         return tool_args.get("full_plan", memory)
 
     if tool_name == "complete_current_subgoal":
-        summary = tool_args.get("summary", "выполнено")[:80]
-        result = _mark_plan_step_done(memory, summary, url)
-        # _mark_plan_step_done теперь возвращает tuple (memory, next_subgoal)
-        return result[0] if isinstance(result, tuple) else result
+        return memory
 
     # Для остальных действий — очень короткие отметки
     short_note = ""
@@ -505,11 +537,14 @@ async def act(state: AgentState) -> dict:
             )
             if not has_active:
                 logger.warning("complete_current_subgoal: нет активного шага, пропускаем")
+                # Проверяем — может все шаги выполнены?
+                all_done = "— НЕ НАЧАТ" not in memory and "— В ПРОЦЕССЕ" not in memory
+                hint = "\n✅ Все пункты плана выполнены. Вызови task_complete." if all_done else ""
                 return {
                     "pending_action": None,
-                    "task_memory": memory,
+                    "task_memory": memory + hint,
                     "current_subgoal": current_subgoal,
-                    "steps": state.get("steps", []),  # не добавляем шаг
+                    "steps": state.get("steps", []),
                     "step_count": state.get("step_count", 0),
                 }
 
@@ -557,6 +592,15 @@ async def act(state: AgentState) -> dict:
         if result.new_url:
             new_state["current_url"] = result.new_url
 
+        # 🔥 Специальная обработка для раскрытых групп (письма в почте)
+        # Если клик раскрыл группу но не перешёл на страницу — добавляем подсказку в память
+        if tool_name == "click" and result.success:
+            result_text = str(result.message) if result.message else ""
+            if "Группа раскрыта" in result_text or "GROUP_EXPANDED" in result_text:
+                group_hint = f"\n⚠️ Группа элементов раскрыта! В списке появились новые элементы. СЛЕДУЮЩИЙ ШАГ: посмотри обновлённый список и выбери КОНКРЕТНЫЙ элемент внутри группы по его новому индексу."
+                new_state["task_memory"] = (memory + group_hint)[-3500:]
+                logger.info(f"act: добавлена подсказка о раскрытой группе")
+
         # Результат read_content → кратко в память
         if tool_name == "read_content" and result.success:
             snippet     = result.message[:300].strip()
@@ -583,6 +627,29 @@ async def check_done(state: AgentState) -> dict:
                 "error":  f"Превышен лимит шагов ({MAX_STEPS}).",
                 "report": _format_report("Лимит шагов", {}, state.get("steps", []), state.get("task_memory", "")),
             }
+
+        # 🔥 Специальная обработка: если последняя операция раскрыла группу элементов,
+        # нужно сразу сделать observe чтобы агент увидел новые элементы
+        steps = state.get("steps", [])
+        if not steps:
+            return {}
+
+        last_step = steps[-1]
+
+        # last_step может быть dict или объектом с атрибутами
+        if isinstance(last_step, dict):
+            last_action = last_step.get("action")
+            last_result = last_step.get("result", "")
+        else:
+            last_action = getattr(last_step, "action", None)
+            last_result = getattr(last_step, "result", "")
+
+        if last_action == "click":
+            result_msg = str(last_result) if last_result else ""
+            if "GROUP_EXPANDED" in result_msg or "Группа раскрыта" in result_msg:
+                logger.info("check_done: обнаружено раскрытие группы — устанавливаем force_observe=True")
+                return {"force_observe": True, "status": "running"}
+
         return {}
     except Exception as e:
         return {"status": "error", "error": f"check_done failed: {e}"}
