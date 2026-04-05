@@ -1,8 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.db
+
+# Virtual environment
+.venv/
+
+# Environment files
+.env
+
+# Browser profiles and caches
 browser_profile/
 *.log
-*.sqlite
-*.db
-__pycache__/
-.venv/
-.idea
-.env
+
+# OS files
+.DS_Store
+Thumbs.db

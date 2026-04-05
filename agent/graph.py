@@ -55,12 +55,6 @@ def route_after_security(state: AgentState) -> str:
 def route_after_check_done(state: AgentState) -> str:
     """После check_done: продолжить цикл, завершить или ошибка."""
     status = state.get("status", "running")
-
-    # 🔥 Специальная обработка: если обнаружено раскрытие группы — сразу на observe
-    if state.get("force_observe"):
-        #logger.info("🔀 route_after_check_done: force_observe=True → observe")
-        return "observe"
-
     if status == "done":
         return "report"
     if status == "error":

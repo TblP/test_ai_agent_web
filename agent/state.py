@@ -48,7 +48,6 @@ class AgentState(TypedDict):
 
     # Служебное
     step_count: int
-    force_observe: bool  # Флаг для принудительного перехода на observe после раскрытия группы
 
 
 def initial_state(task: str) -> AgentState:
@@ -67,7 +66,6 @@ def initial_state(task: str) -> AgentState:
         report=None,
         error=None,
         step_count=0,
-        force_observe=False,
         task_memory="Пока ничего не изучено.",
         current_subgoal="Начать выполнение задачи",
     )

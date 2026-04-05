@@ -24,32 +24,20 @@ from agent.state import AgentState, initial_state, StepRecord
 
 def _get_or_create_loop() -> asyncio.AbstractEventLoop:
     """
-    Возвращает один и тот же event loop на всё время жизни сессии.
-    Хранится в st.session_state["_event_loop"], чтобы Playwright не терял
-    привязку к loop между первым запуском и resume после interrupt.
-
-    Проблема: Playwright привязывает внутренние объекты (page, connection)
-    к asyncio event loop в момент создания. Если при resume _get_or_create_loop()
-    вернёт другой loop — Playwright падает с:
-      "The future belongs to a different loop than the one specified as the loop argument"
+    Возвращает текущий event loop или создаёт новый.
+    Использование loop.run_until_complete() вместо asyncio.run() критично:
+    asyncio.run() создаёт НОВЫЙ loop и теряет контекст LangGraph (get_config),
+    что приводит к RuntimeError 'Called get_config outside of a runnable context'.
     """
-    loop = st.session_state.get("_event_loop")
-    if loop is None or loop.is_closed():
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_closed():
-                raise RuntimeError("loop closed")
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        st.session_state["_event_loop"] = loop
-    else:
-        # Убеждаемся, что asyncio тоже знает об этом loop
-        try:
-            asyncio.set_event_loop(loop)
-        except Exception:
-            pass
-    return loop
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("loop closed")
+        return loop
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        return loop
 
 
 # ── Конфигурация страницы ────────────────────────────────────────────────────
@@ -197,10 +185,8 @@ def _resume_graph(user_answer: str, cancel: bool = False):
 
     add_log(f"resume: answer={user_answer!r} (через aupdate_state + as_node)")
 
-    loop = _get_or_create_loop()
-
     if cancel:
-        loop.run_until_complete(
+        _get_or_create_loop().run_until_complete(
             graph.aupdate_state(
                 config,
                 {
@@ -216,9 +202,8 @@ def _resume_graph(user_answer: str, cancel: bool = False):
         st.rerun()
         return
 
-    # 1. Сначала обновляем состояние с resume (синхронно в том же loop)
-    async def update_and_resume():
-        # Возобновляем прерванный узел
+    async def do_resume():
+        # 1. Возобновляем прерванный узел
         await graph.aupdate_state(
             config,
             Command(resume=user_answer),
@@ -226,7 +211,7 @@ def _resume_graph(user_answer: str, cancel: bool = False):
         )
         add_log("✓ interrupt возобновлён (as_node=wait_confirm)")
 
-        # Дополнительно явно ставим confirmed=True (страховка)
+        # 2. Дополнительно явно ставим confirmed=True (страховка)
         await graph.aupdate_state(
             config,
             {
@@ -238,15 +223,13 @@ def _resume_graph(user_answer: str, cancel: bool = False):
             },
         )
 
-    loop.run_until_complete(update_and_resume())
+        # 3. Продолжаем выполнение графа
+        st.session_state.is_running = True
+        st.session_state.waiting = False
+        st.session_state.interrupt_q = None
 
-    # 2. Теперь продолжаем выполнение графа в ТОМ ЖЕ цикле
-    st.session_state.is_running = True
-    st.session_state.waiting = False
-    st.session_state.interrupt_q = None
-
-    async def run_stream():
         stream = graph.astream(None, config=config, stream_mode="values")
+
         try:
             async for state_snapshot in stream:
                 st.session_state.current_state = state_snapshot
@@ -263,6 +246,7 @@ def _resume_graph(user_answer: str, cancel: bool = False):
                     st.session_state.waiting = False
                     return
 
+                # ← ИСПРАВЛЕННАЯ СТРОКА (защита от None)
                 pending = state_snapshot.get("pending_action") or {}
                 if status == "running" and pending.get("confirmed"):
                     add_log("✅ Переходим дальше (confirmed=True)")
@@ -274,12 +258,13 @@ def _resume_graph(user_answer: str, cancel: bool = False):
             st.session_state.waiting = False
         finally:
             try:
-                st.session_state.interrupt_q = None
-            except Exception:
+                await stream.aclose()
+            except:
                 pass
 
-    # Запускаем стрим в том же цикле
-    loop.run_until_complete(run_stream())
+    with st.spinner("🔄 Возобновляю выполнение после подтверждения..."):
+        _get_or_create_loop().run_until_complete(do_resume())
+
     st.rerun()
 
 

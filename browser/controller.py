@@ -31,8 +31,8 @@ logger_ctrl = logging.getLogger("browser.controller")
 
 # ── Конфиг ────────────────────────────────────────────────────────────────────
 
-SCREENSHOT_WIDTH  = int(os.getenv("SCREENSHOT_WIDTH",  "1600"))
-SCREENSHOT_HEIGHT = int(os.getenv("SCREENSHOT_HEIGHT", "900"))
+SCREENSHOT_WIDTH  = int(os.getenv("SCREENSHOT_WIDTH",  "1280"))
+SCREENSHOT_HEIGHT = int(os.getenv("SCREENSHOT_HEIGHT", "720"))
 MAX_A11Y_ELEMENTS = int(os.getenv("MAX_A11Y_ELEMENTS", "200"))
 
 INTERACTIVE_ROLES = {
@@ -241,32 +241,13 @@ class BrowserController:
             return ActionResult(success=False, message="Ошибка навигации", error=str(e))
 
     async def click(self, selector: str) -> ActionResult:
-        """
-        Выполняет клик по элементу.
-
-        Для SPA-сайтов (Яндекс Еда и др.) важно: клик может не изменить URL сразу,
-        поэтому мы выполняем клик и возвращаем успех, даже если страница ещё грузится.
-
-        Специальная обработка для группированных элементов (письма в почте):
-        Если клик раскрыл группу но не перешёл на страницу — сообщаем агенту.
-        """
         try:
             pages_before = set(self._context.pages) if self._context else set()
             url_before = self.page.url
-            title_before = await self.page.title()
-
-            # Сохраняем HTML до клика для сравнения структуры
-            html_before = await self.page.content()
 
             element = await self._resolve_element(selector)
             if element is None:
-                logger_ctrl.error(f"click: элемент НЕ НАЙДЕН для selector={selector!r}")
                 return ActionResult(success=False, message=f"Элемент не найден: {selector!r}")
-
-            logger_ctrl.info(f"click: элемент НАЙДЕН, начинаю попытки клика...")
-
-            # Флаг: был ли выполнен хотя бы один клик
-            click_executed = False
 
             # Пытаемся кликнуть с разными стратегиями
             for strategy in [
@@ -276,169 +257,56 @@ class BrowserController:
                 self._click_coordinates,
                 self._click_dispatch_event
             ]:
-                logger_ctrl.debug(f"click: пробую стратегию {strategy.__name__}...")
-                result = await strategy(element, url_before)
-                logger_ctrl.info(f"click: strategy={strategy.__name__} returned {result}")
-
-                # Если стратегия вернула True — значит клик прошёл и страница изменилась
-                if result:
-                    logger_ctrl.info(f"click: стратегия {strategy.__name__} успешно выполнила клик с навигацией")
+                if await strategy(element, url_before):
                     await self._switch_to_new_tab(pages_before)
                     await self._wait_for_stable()
-                    return ActionResult(success=True, message=f"Кликнул на {selector!r}", new_url=self.page.url)
-
-                # Если стратегия выполнила клик (даже без изменения URL), запоминаем это
-                # _click_force, _click_js, _click_coordinates, _click_dispatch_event всегда выполняют клик
-                if strategy in (self._click_force, self._click_js, self._click_coordinates, self._click_dispatch_event):
-                    click_executed = True
-                    logger_ctrl.info(f"click: стратегия {strategy.__name__} выполнила клик (ожидание SPA)")
-
-            # Если клик был выполнен, но страница ещё не обновилась (SPA loading)
-            if click_executed:
-                logger_ctrl.info("click: клик выполнен, ждём обновления SPA...")
-                await asyncio.sleep(2)  # Даём время на загрузку
-
-                # Проверяем, изменилось ли содержимое страницы
-                if await self._page_content_changed():
-                    logger_ctrl.info("click: SPA обновился после клика")
-                    await self._switch_to_new_tab(pages_before)
-                    return ActionResult(success=True, message=f"Кликнул, SPA обновился", new_url=self.page.url)
-
-                # Проверяем, не раскрылась ли группа элементов (для почты)
-                group_expanded = await self._check_if_group_expanded(html_before)
-                if group_expanded:
-                    logger_ctrl.info("click: обнаружено раскрытие группы элементов")
-                    # Возвращаем успех но с специальным сообщением для агента
-                    await self._switch_to_new_tab(pages_before)
-
-                    # ВАЖНО: делаем ещё один observe чтобы агент получил обновлённый список элементов
-                    # Это критично для работы со вложенными списками
-                    await asyncio.sleep(0.5)  # Даём время на рендеринг
-
-                    return ActionResult(
-                        success=True,
-                        message=f"Группа раскрыта! Появились новые элементы. Теперь выберите КОНКРЕТНЫЙ элемент из обновлённого списка.",
-                        new_url=self.page.url,
-                        error="GROUP_EXPANDED_NEED_NEW_OBSERVE"
-                    )
-
-                # Даже если не видим изменений — возвращаем успех
-                # Агент получит новый скриншот на следующем шаге и поймёт что делать
-                logger_ctrl.info(f"click: возвращаем success=True (клик выполнен, SPA может грузиться)")
-                await self._switch_to_new_tab(pages_before)
-                return ActionResult(success=True, message=f"Выполнил клик на {selector!r}", new_url=self.page.url)
-
-            # Если ни одна стратегия не смогла выполнить клик
-            logger_ctrl.warning(f"click: ни одна стратегия не выполнила клик для {selector!r}")
-            return ActionResult(success=False, message=f"Не удалось кликнуть на {selector!r}")
-
+                    if self.page.url != url_before or len(self._context.pages) > len(pages_before):
+                        return ActionResult(success=True, message=f"Кликнул на {selector!r}", new_url=self.page.url)
+                    # Если URL не изменился, но, возможно, открылась панель (SPA)
+                    # Проверяем появление нового элемента на странице
+                    if await self._page_content_changed():
+                        return ActionResult(success=True, message=f"Кликнул, SPA обновился", new_url=self.page.url)
+            return ActionResult(success=False, message=f"Кликнул, но состояние не изменилось", error="No navigation")
         except Exception as e:
-            logger_ctrl.error(f"click: exception {e}")
-            import traceback
-            logger_ctrl.error(f"click: traceback: {traceback.format_exc()}")
             return ActionResult(success=False, message=f"Ошибка клика", error=str(e))
 
-    async def _check_if_group_expanded(self, html_before: str) -> bool:
-        """
-        Проверяет, раскрылась ли группа элементов после клика.
-        Используется для обработки сгруппированных писем в почтовых клиентах.
-
-        Признаки раскрытия группы:
-        1. URL не изменился
-        2. Появились новые элементы с role=listitem или类似结构
-        3. Количество интерактивных элементов увеличилось
-        """
-        try:
-            # Считаем количество listitem до и после
-            count_before = await self.page.evaluate("""
-                () => document.querySelectorAll('[role="listitem"], .message-list-item, [class*="message-item"]').length
-            """)
-
-            await asyncio.sleep(0.5)
-
-            count_after = await self.page.evaluate("""
-                () => document.querySelectorAll('[role="listitem"], .message-list-item, [class*="message-item"]').length
-            """)
-
-            # Если элементов стало значительно больше (>5), вероятно группа раскрылась
-            if count_after > count_before + 5:
-                logger_ctrl.info(f"_check_if_group_expanded: элементов было {count_before}, стало {count_after}")
-                return True
-
-            # Проверяем появление вложенных списков
-            nested_lists = await self.page.evaluate("""
-                () => {
-                    const lists = document.querySelectorAll('[role="list"] [role="list"], ul ul, ol ol');
-                    return lists.length > 0;
-                }
-            """)
-
-            if nested_lists:
-                logger_ctrl.info("_check_if_group_expanded: обнаружены вложенные списки")
-                return True
-
-        except Exception as e:
-            logger_ctrl.debug(f"_check_if_group_expanded: ошибка проверки {e}")
-
-        return False
-
     async def _click_standard(self, element, url_before) -> bool:
-        """Стандартный клик с ожиданием навигации. Возвращает True если URL изменился."""
         try:
             async with self.page.expect_navigation(timeout=3000, wait_until="domcontentloaded"):
                 await element.click(timeout=3000)
             return self.page.url != url_before
         except:
-            # Клик мог выполниться, но навигации не было (SPA)
             return False
 
     async def _click_force(self, element, url_before) -> bool:
-        """Клик с force=True. Всегда выполняет клик, возвращает True если клик удался."""
         try:
             await element.click(force=True, timeout=3000)
-            await asyncio.sleep(0.5)
-            return True  # Клик выполнен
-        except Exception as e:
-            logger_ctrl.debug(f"_click_force: ошибка {e}")
+            await asyncio.sleep(1)
+            return self.page.url != url_before
+        except:
             return False
 
     async def _click_js(self, element, url_before) -> bool:
-        """Клик через JS el.click(). Всегда выполняет клик, возвращает True если клик удался."""
         try:
             await element.evaluate("el => el.click()")
-            await asyncio.sleep(0.5)
-            return True  # Клик выполнен
-        except Exception as e:
-            logger_ctrl.debug(f"_click_js: ошибка {e}")
+            await asyncio.sleep(1)
+            return self.page.url != url_before
+        except:
             return False
 
     async def _click_coordinates(self, element, url_before) -> bool:
-        """Клик по координатам центра элемента через mouse.click(). Всегда выполняет клик."""
         try:
-            # Если элемент — это _CoordClickTarget, у него уже есть координаты
-            if isinstance(element, _CoordClickTarget):
-                await element.click()
-                await asyncio.sleep(0.5)
-                return True  # Клик выполнен
-
-            # Для обычных элементов пытаемся получить bounding box
             box = await element.bounding_box()
             if box:
                 x = box['x'] + box['width'] / 2
                 y = box['y'] + box['height'] / 2
-                logger_ctrl.info(f"_click_coordinates: кликаем по ({x:.1f}, {y:.1f})")
-                await self.page.mouse.move(x, y)
-                await asyncio.sleep(0.2)
                 await self.page.mouse.click(x, y)
-                await asyncio.sleep(0.5)
-                return True  # Клик выполнен
-            return False
-        except Exception as e:
-            logger_ctrl.debug(f"_click_coordinates: ошибка {e}")
+                await asyncio.sleep(1)
+                return self.page.url != url_before
+        except:
             return False
 
     async def _click_dispatch_event(self, element, url_before) -> bool:
-        """Клик через dispatchEvent. Всегда выполняет клик, возвращает True если клик удался."""
         try:
             await element.evaluate("""
                 (el) => {
@@ -449,10 +317,9 @@ class BrowserController:
                     el.dispatchEvent(event);
                 }
             """)
-            await asyncio.sleep(0.5)
-            return True  # Клик выполнен
-        except Exception as e:
-            logger_ctrl.debug(f"_click_dispatch_event: ошибка {e}")
+            await asyncio.sleep(1)
+            return self.page.url != url_before
+        except:
             return False
 
     async def _page_content_changed(self) -> bool:
@@ -466,31 +333,7 @@ class BrowserController:
             )
             return True
         except:
-            pass
-
-        # Дополнительно: проверяем изменение заголовка страницы
-        try:
-            initial_title = await self.page.title()
-            await asyncio.sleep(0.5)
-            await self.page.wait_for_function(
-                f"document.title !== '{initial_title}'",
-                timeout=3000
-            )
-            return True
-        except:
-            pass
-
-        # Дополнительно: проверяем появление карточек товаров/меню
-        try:
-            await self.page.wait_for_function(
-                "() => document.querySelectorAll('[class*=\\\"card\\\"], [class*=\\\"item\\\"], [class*=\\\"product\\\"]').length > 0",
-                timeout=2000
-            )
-            return True
-        except:
-            pass
-
-        return False
+            return False
 
     async def _switch_to_new_tab(self, pages_before: set) -> bool:
         """
@@ -739,54 +582,17 @@ class BrowserController:
             return await self._find_listitem_by_text(name_short or name_first_line)
 
         if role == "link":
-            # Сначала пробуем точное совпадение
             locator = self.page.get_by_role("link", name=name_first_line)
-            count = await locator.count()
-            logger_ctrl.info(f"_find_by_role_and_name[link]: точный поиск '{name_first_line[:50]}...' → найдено {count}")
-
-            if count > 0:
+            if await locator.count() > 0:
                 link_el = locator.first
                 # Проверяем, кликабелен ли сам link
                 if await self._is_clickable(link_el):
-                    logger_ctrl.info("_find_by_role_and_name[link]: возвращаем clickable link")
                     return link_el
                 # Ищем родительский контейнер
                 parent = link_el.locator('xpath=ancestor::li|ancestor::article|ancestor::*[@role="listitem"]')
                 if await parent.count() > 0:
                     logger_ctrl.info("_find_by_role_and_name: используем родительский контейнер вместо link")
                     return parent.first
-
-            # Если точное совпадение не найдено — ищем по частичному тексту
-            logger_ctrl.info(f"_find_by_role_and_name[link]: пробуем частичный поиск по '{name_short}'")
-            all_links = self.page.get_by_role("link")
-            links_list = await all_links.all()
-            for link in links_list:
-                try:
-                    text = await link.inner_text()
-                    if name_short.lower() in text.lower() or name_first_line.lower() in text.lower():
-                        logger_ctrl.info(f"_find_by_role_and_name[link]: найдено частичное совпадение: '{text[:50]}...'")
-                        if await self._is_clickable(link):
-                            return link
-                        # Пробуем найти родителя
-                        parent = link.locator('xpath=ancestor::li|ancestor::article|ancestor::*[@role="listitem"]')
-                        if await parent.count() > 0:
-                            return parent.first
-                except Exception as e:
-                    logger_ctrl.debug(f"_find_by_role_and_name[link]: ошибка при проверке текста: {e}")
-                    continue
-
-            # Fallback: ищем по любому тексту содержащему название ресторана
-            short_name = name_first_line.split()[0] if name_first_line else ""  # Например "ROSTIC'S"
-            if short_name:
-                logger_ctrl.info(f"_find_by_role_and_name[link]: fallback поиск по '{short_name}'")
-                try:
-                    loc = self.page.locator(f'a:has-text("{short_name}"), [role="link"]:has-text("{short_name}")')
-                    if await loc.count() > 0:
-                        el = loc.first
-                        logger_ctrl.info(f"_find_by_role_and_name[link]: найдено через has-text")
-                        return el
-                except Exception as e:
-                    logger_ctrl.debug(f"_find_by_role_and_name[link]: fallback ошибка {e}")
         if pw_role:
             try:
                 # Сначала ищем внутри диалога
@@ -1076,12 +882,7 @@ class BrowserController:
                         const tag = el.tagName.toLowerCase();
                         if (tag === 'a') role = 'link';
                         else if (tag === 'button') role = 'button';
-                        else if (['input','textarea'].includes(tag)) {
-                            const inputType = el.getAttribute('type') || '';
-                            if (inputType === 'radio') role = 'radio';
-                            else if (inputType === 'checkbox') role = 'checkbox';
-                            else role = 'textbox';
-                        }
+                        else if (['input','textarea'].includes(tag)) role = 'textbox';
                         else if (tag === 'select') role = 'combobox';
                     }
 
@@ -1097,7 +898,7 @@ class BrowserController:
                             .filter(Boolean)
                             .join(' ');
                     }
-                    
+
                     // ========= БЕЗОПАСНАЯ ОЧИСТКА (без ошибок regexp) =========
                     let rawName = (el.innerText || el.textContent || '').trim();
 
@@ -1119,14 +920,9 @@ class BrowserController:
 
                     rawName = rawName.trim();
                     // =======================================================
-                    let associatedLabel = '';
-                    if (el.id) {
-                        const label = document.querySelector(`label[for="${el.id}"]`);
-                        if (label) associatedLabel = (label.innerText || label.textContent || '').trim();
-                    }
+
                     const name = 
                         labelText ||
-                        associatedLabel ||
                         el.getAttribute('aria-label') ||
                         el.getAttribute('placeholder') ||
                         el.getAttribute('alt') ||
@@ -1222,3 +1018,4 @@ class BrowserController:
                 await asyncio.sleep(0.3)
                 break
         await asyncio.sleep(0.3)
+

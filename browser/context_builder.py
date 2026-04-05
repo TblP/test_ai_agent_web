@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import logging
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
@@ -41,17 +39,9 @@ def build_system_prompt(
    Если письмо уже открыто — используй `read_content` или действуй дальше по плану.
 9. Кнопки действий с письмом (Удалить, Переслать, Архивировать) появляются 
    в верхней панели после того как письмо выбрано/открыто. Ищи их там.
-10. Некоторые письма в почте могут быть сгруппированы (например, несколько писем от одного отправителя).
-    При клике на такое письмо группа РАСКРЫВАЕТСЯ — показываются отдельные письма внутри.
-    Если ты видишь сообщение "Группа элементов раскрыта" — следующий шаг: выбери конкретное письмо внутри группы по его номеру [N].
-    НЕ кликай повторно на тот же элемент группы — это снова свернёт/развернёт группу.
 Выводи **только** tool call."""
 
-logger = logging.getLogger("agent.cnt_builder")
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-)
+
 def build_observation_messages(
         context: "PageContext",
         task: str,
@@ -76,15 +66,8 @@ def build_observation_messages(
             "content": f"[Последние действия]\n{recent_text}",
         })
 
-    # Определяем последнее действие которое ещё не зафиксировано в плане
-    unfixed = None
-    if step_history:
-        last = step_history[-1]
-        if last.get("action") not in ("complete_current_subgoal", "update_plan"):
-            unfixed = last
+    observation = _format_observation(context, force_action_hint)
 
-    observation = _format_observation(context, force_action_hint, unfixed)
-    logger.info(f"build_observation_messages: last step = {step_history[-1] if step_history else None}, unfixed = {unfixed}")
     content: list[dict] = [
         {
             "type": "image_url",
@@ -100,7 +83,7 @@ def build_observation_messages(
     return messages
 
 
-def _format_observation(context: "PageContext", hint: Optional[str] = None, unfixed: Optional[dict] = None) -> str:
+def _format_observation(context: "PageContext", hint: Optional[str] = None) -> str:
     scroll = context.scroll_position
     max_y = scroll.get("max_y", 0)
     cur_y = scroll.get("y", 0)
@@ -119,22 +102,12 @@ def _format_observation(context: "PageContext", hint: Optional[str] = None, unfi
 {a11y_text}
 """
 
-    unfixed_block = ""
-    if unfixed:
-        action = unfixed.get("action", "?")
-        result = unfixed.get("result", "")[:80]
-        unfixed_block = (
-            f"\n⚠️ ПОСЛЕДНЕЕ ДЕЙСТВИЕ ЕЩЁ НЕ ЗАФИКСИРОВАНО В ПЛАНЕ: {action} → {result}\n"
-            "Если его результат виден на странице — вызови complete_current_subgoal ПЕРВЫМ.\n"
-        )
-
     hint_block = f"\n\n{hint}" if hint else ""
 
     return f"""--- ТЕКУЩАЯ СТРАНИЦА ---
 URL: {context.url}
 Title: {context.title}
 Прокрутка: {cur_y}/{max_y}px ({pct}%){scroll_warn}
-{unfixed_block} 
 
 {a11y_section}Скриншот выше.
 
