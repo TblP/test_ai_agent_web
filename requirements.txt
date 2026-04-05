@@ -1,0 +1,20 @@
+# ── LLM ──────────────────────────────────────────────────────────────────────
+# OpenAI-совместимый клиент для Ollama
+openai
+
+# ── Agent orchestration ───────────────────────────────────────────────────────
+langgraph
+langgraph-checkpoint  # in-memory checkpointer (нужен для interrupt/resume)
+
+# ── Browser automation ────────────────────────────────────────────────────────
+playwright            # pip install + playwright install chromium
+
+# ── UI ────────────────────────────────────────────────────────────────────────
+streamlit
+
+# ── Image processing ─────────────────────────────────────────────────────────
+pillow            # resize/compress скриншотов перед отправкой в LLM
+
+# ── Utils ─────────────────────────────────────────────────────────────────────
+pydantic          # валидация AgentState и tool-аргументов
+python-dotenv     # .env для OLLAMA_BASE_URL и прочего

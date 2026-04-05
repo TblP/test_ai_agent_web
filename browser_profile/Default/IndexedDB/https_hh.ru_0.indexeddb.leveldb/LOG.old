@@ -1,0 +1,5 @@
+2026/04/05-01:43:54.016 6d60 Reusing MANIFEST D:\PyProj\Lerning\test_ai_agent_brows\browser_profile\Default\IndexedDB\https_hh.ru_0.indexeddb.leveldb/MANIFEST-000001
+2026/04/05-01:43:54.017 6d60 Recovering log #697
+2026/04/05-01:43:54.017 6d60 Reusing old log D:\PyProj\Lerning\test_ai_agent_brows\browser_profile\Default\IndexedDB\https_hh.ru_0.indexeddb.leveldb/000697.log 
+2026/04/05-01:43:54.017 6d60 Delete type=2 #695
+2026/04/05-01:43:54.067 48a4 Manual compaction at level-0 from ' s\x01\x00\x00\x00' @ 72057594037927935 : 1 .. ' t\x01\x00\x00\x00' @ 0 : 0; will stop at (end)

@@ -1,0 +1,13 @@
+2026/04/05-01:45:00.310 6d60 Reusing MANIFEST D:\PyProj\Lerning\test_ai_agent_brows\browser_profile\Default\IndexedDB\https_hh.ru_0.indexeddb.leveldb/MANIFEST-000001
+2026/04/05-01:45:00.311 6d60 Recovering log #697
+2026/04/05-01:45:00.311 6d60 Reusing old log D:\PyProj\Lerning\test_ai_agent_brows\browser_profile\Default\IndexedDB\https_hh.ru_0.indexeddb.leveldb/000697.log 
+2026/04/05-01:45:00.368 6d60 Level-0 table #702: started
+2026/04/05-01:45:00.376 6d60 Level-0 table #702: 2415 bytes OK
+2026/04/05-01:45:00.378 6d60 Delete type=0 #697
+2026/04/05-01:45:00.378 6d60 Manual compaction at level-0 from ' t\x01\x00\x00\x00' @ 72057594037927935 : 1 .. ' u\x01\x00\x00\x00' @ 0 : 0; will stop at ' t\x01\x01\x03\x03\x00\x00\x00\x00\x00\x00\xf0?' @ 33319 : 1
+2026/04/05-01:45:00.378 6d60 Compacting 1@0 + 1@1 files
+2026/04/05-01:45:00.383 6d60 Generated table #703@0: 384 keys, 9462 bytes
+2026/04/05-01:45:00.383 6d60 Compacted 1@0 + 1@1 files => 9462 bytes
+2026/04/05-01:45:00.386 6d60 compacted to: files[ 0 1 1 0 0 0 0 ]
+2026/04/05-01:45:00.387 6d60 Delete type=2 #702
+2026/04/05-01:45:00.387 6d60 Manual compaction at level-0 from ' t\x01\x01\x03\x03\x00\x00\x00\x00\x00\x00\xf0?' @ 33319 : 1 .. ' u\x01\x00\x00\x00' @ 0 : 0; will stop at (end)
