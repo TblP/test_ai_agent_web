@@ -34,8 +34,8 @@ def get_llm() -> AsyncOpenAI:
     global _llm
     if _llm is None:
         _llm = AsyncOpenAI(
-            base_url=os.getenv("OLLAMA_BASE_URL", "https://openai.bothub.chat/v1"),
-            api_key=os.getenv("OPENROUTER_API_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjhkZjVlZjYwLWNkZTEtNDk5ZC1hMThjLWQ1ODUwYWNkMWYyMCIsImlzRGV2ZWxvcGVyIjp0cnVlLCJpYXQiOjE3NzUzOTYxMTgsImV4cCI6MjA5MDk3MjExOCwianRpIjoiclZwbTVHM1VrWk9Bc3h6aiJ9.nsBlpICclj83-dtNh9qmzdoR54UiLNsZDwblclYIBO0"),
+            base_url=os.getenv("OLLAMA_BASE_URL"),
+            api_key=os.getenv("OPENROUTER_API_KEY"),
         )
     return _llm
 
